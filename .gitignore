@@ -9,3 +9,9 @@ coverage/
 bun.lock*
 pnpm-lock.yaml
 yarn.lock
+storage/
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*

@@ -41,6 +41,7 @@ import QuotePDFView from './components/QuotePDFView';
 import BusinessDetailsModal from './components/BusinessDetailsModal';
 import CatalogManagerModal from './components/CatalogManagerModal';
 import SavedQuotesView from './components/SavedQuotesView';
+import ServerBackupsModal from './components/ServerBackupsModal';
 
 // Helper: Generates default quote with empty line items
 const createNewBlankQuote = (business: BusinessDetails, existingQuotes: Quote[]): Quote => {
@@ -88,24 +89,7 @@ export default function App() {
   // Application settings and database states
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [activeQuote, setActiveQuote] = useState<Quote | null>(null);
-  const [businessSettings, setBusinessSettings] = useState<BusinessDetails>(() => {
-    try {
-      const stored = localStorage.getItem('bbq_quote_studio_business_settings');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed && typeof parsed === 'object') {
-          if (isLegacySizzleBusiness(parsed)) {
-            localStorage.setItem('bbq_quote_studio_business_settings', JSON.stringify(DEFAULT_BUSINESS));
-            return DEFAULT_BUSINESS;
-          }
-          return { ...DEFAULT_BUSINESS, ...parsed };
-        }
-      }
-    } catch (e) {
-      // ignore
-    }
-    return DEFAULT_BUSINESS;
-  });
+  const [businessSettings, setBusinessSettings] = useState<BusinessDetails>(DEFAULT_BUSINESS);
   const [catalogItems, setCatalogItems] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -114,6 +98,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'builder' | 'saved'>('builder');
   const [isBusinessModalOpen, setIsBusinessModalOpen] = useState(false);
   const [isCatalogModalOpen, setIsCatalogModalOpen] = useState(false);
+  const [isServerBackupsOpen, setIsServerBackupsOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
@@ -131,16 +116,27 @@ export default function App() {
   // Debounced quote save ref
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Load configuration, catalog presets and quotes from browser storage on mount
+  // Load configuration, catalog presets and quotes from server SQLite database on mount
   useEffect(() => {
     async function loadData() {
       setIsLoading(true);
       try {
-        const [settingsRes, catalogRes, quotesRes] = await Promise.all([
-          api.getSettings().catch(() => DEFAULT_BUSINESS),
-          api.getCatalog().catch(() => PREDEFINED_BBQ_ITEMS),
-          api.getQuotes().catch(() => []),
+        let [settingsRes, catalogRes, quotesRes] = await Promise.all([
+          api.getSettings(),
+          api.getCatalog(),
+          api.getQuotes(),
         ]);
+
+        // Perform safe one-time migration if browser still holds legacy localStorage records
+        const migrated = await api.migrateLegacyLocalStorageIfPresent(quotesRes);
+        if (migrated) {
+          [settingsRes, catalogRes, quotesRes] = await Promise.all([
+            api.getSettings(),
+            api.getCatalog(),
+            api.getQuotes(),
+          ]);
+          addToast("Migrated saved browser quotes into server SQLite database", "success");
+        }
 
         if (settingsRes) {
           const safeSettings = isLegacySizzleBusiness(settingsRes) ? DEFAULT_BUSINESS : settingsRes;
@@ -150,9 +146,10 @@ export default function App() {
         if (catalogRes && catalogRes.length > 0) {
           setCatalogItems(catalogRes);
         } else {
-          const defaultCat = PREDEFINED_BBQ_ITEMS.map((item, idx) => ({
+          const defaultCat: QuoteItem[] = PREDEFINED_BBQ_ITEMS.map((item, idx) => ({
             ...item,
             id: `cat-default-${idx}`,
+            quantity: 0,
           }));
           setCatalogItems(defaultCat);
           api.updateCatalog(defaultCat).catch(console.error);
@@ -168,19 +165,18 @@ export default function App() {
           setQuotes(sanitizedQuotes);
           setActiveQuote(sanitizedQuotes[0]);
         } else {
-          // Initialize first quote in browser storage if none exists
-          const firstQuote = createNewBlankQuote(DEFAULT_BUSINESS, []);
+          const firstQuote = createNewBlankQuote(settingsRes || DEFAULT_BUSINESS, []);
           firstQuote.customerDetails.name = "Community BBQ Gathering";
           firstQuote.customerDetails.location = "Queens Park, Margaret Street";
           firstQuote.customerDetails.notes = "Standard catering menu. Vegetarian options requested.";
 
-          setQuotes([firstQuote]);
-          setActiveQuote(firstQuote);
-          api.createQuote(firstQuote).catch(console.error);
+          const savedFirst = await api.createQuote(firstQuote).catch(() => firstQuote);
+          setQuotes([savedFirst]);
+          setActiveQuote(savedFirst);
         }
       } catch (err) {
-        console.error("Error loading browser storage data:", err);
-        addToast("Error loading local browser storage data", "error");
+        console.error("Error loading server database:", err);
+        addToast("Failed to connect to server SQLite database", "error");
       } finally {
         setIsLoading(false);
       }
@@ -189,7 +185,7 @@ export default function App() {
     loadData();
   }, []);
 
-  // Helper: Persist quote to browser storage with debounce
+  // Helper: Persist quote to server SQLite database with debounce
   const debouncedSaveQuoteToServer = (quoteToSave: Quote) => {
     if (saveTimeoutRef.current) {
       clearTimeout(saveTimeoutRef.current);
@@ -199,7 +195,8 @@ export default function App() {
       try {
         await api.saveQuote(quoteToSave);
       } catch (err) {
-        console.error("Failed to save quote to local browser storage:", err);
+        console.error("Failed to save quote to server database:", err);
+        addToast("Failed to save changes to server database", "error");
       } finally {
         setIsSaving(false);
       }
@@ -292,7 +289,11 @@ export default function App() {
     addToast(`New Quote ${newQuote.quoteNumber} created with ${effectiveSettings.name}`, "info");
 
     try {
-      await api.createQuote(newQuote);
+      const savedQuote = await api.createQuote(newQuote);
+      if (savedQuote.quoteNumber !== newQuote.quoteNumber) {
+        setActiveQuote(savedQuote);
+        updateQuoteInList(savedQuote);
+      }
     } catch (err) {
       console.error("Failed to save new quote:", err);
       addToast("Failed to save new quote", "error");
@@ -333,7 +334,13 @@ export default function App() {
     addToast(`Duplicated to ${quoteNumber}`, "info");
 
     try {
-      await api.createQuote(duplicated);
+      const savedCopy = await api.createQuote(duplicated);
+      if (savedCopy.quoteNumber !== duplicated.quoteNumber) {
+        updateQuoteInList(savedCopy);
+        if (makeActive) {
+          setActiveQuote(savedCopy);
+        }
+      }
     } catch (err) {
       console.error("Failed to save duplicated quote:", err);
       addToast("Failed to save duplicated quote", "error");
@@ -779,6 +786,7 @@ export default function App() {
                 onOpenBusinessSettings={() => setIsBusinessModalOpen(true)}
                 onExportData={handleExportBackup}
                 onImportData={handleImportBackup}
+                onOpenServerBackups={() => setIsServerBackupsOpen(true)}
               />
             </motion.div>
           )}
@@ -1123,6 +1131,13 @@ export default function App() {
         onClose={() => setIsCatalogModalOpen(false)}
         catalogItems={catalogItems}
         onSave={handleSaveCatalogItems}
+      />
+
+      {/* Server SQLite Backups Modal */}
+      <ServerBackupsModal
+        isOpen={isServerBackupsOpen}
+        onClose={() => setIsServerBackupsOpen(false)}
+        onNotify={addToast}
       />
     </div>
   );
