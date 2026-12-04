@@ -14,8 +14,7 @@ import {
   FileText,
   Trash2,
   Calendar,
-  Layers,
-  Database
+  Layers
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -29,7 +28,6 @@ interface SidebarProps {
   onOpenBusinessSettings: () => void;
   onExportData: () => void;
   onImportData: (e: React.ChangeEvent<HTMLInputElement>) => void;
-  onOpenServerBackups?: () => void;
 }
 
 export default function Sidebar({
@@ -43,7 +41,6 @@ export default function Sidebar({
   onOpenBusinessSettings,
   onExportData,
   onImportData,
-  onOpenServerBackups,
 }: SidebarProps) {
   const [onionPeople, setOnionPeople] = useState<number | ''>('');
   const [useOnion15, setUseOnion15] = useState<boolean>(false);
@@ -353,19 +350,6 @@ export default function Sidebar({
             id="import-quotes-file-input"
           />
         </label>
-
-        {onOpenServerBackups && (
-          <button
-            type="button"
-            onClick={onOpenServerBackups}
-            className="col-span-2 flex items-center justify-center space-x-1.5 py-1.5 border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 rounded-xs text-[11px] font-semibold transition-colors cursor-pointer"
-            title="View automated server SQLite snapshots and create a manual backup"
-            id="open-server-backups-btn"
-          >
-            <Database className="w-3 h-3 text-orange-600" />
-            <span>Server SQLite Backups</span>
-          </button>
-        )}
       </div>
     </div>
   );
