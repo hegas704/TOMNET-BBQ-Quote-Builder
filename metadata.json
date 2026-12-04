@@ -1,0 +1,6 @@
+{
+  "name": "BBQ Quote Builder",
+  "description": "A minimalistic quote builder application for calculating and managing BBQ catering quotes with customizable customer details, standard business defaults, and recommended item calculations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
